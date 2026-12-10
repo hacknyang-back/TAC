@@ -1,0 +1,266 @@
+import { invoke, Channel } from "@tauri-apps/api/core";
+
+export interface CmdError {
+  code: string;
+  message: string;
+}
+
+export function errMsg(e: unknown): string {
+  if (e && typeof e === "object" && "message" in e) return String((e as CmdError).message);
+  return String(e);
+}
+export function errCode(e: unknown): string {
+  if (e && typeof e === "object" && "code" in e) return String((e as CmdError).code);
+  return "ERROR";
+}
+
+export interface SessionInfo {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  auth: "password" | "key";
+  keyPath?: string | null;
+  group: string;
+  description: string;
+  hasPassword: boolean;
+  hasPassphrase: boolean;
+}
+
+export interface SessionInput {
+  id?: string;
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  auth: "password" | "key";
+  keyPath?: string | null;
+  group: string;
+  description: string;
+  password?: string | null;
+  passphrase?: string | null;
+}
+
+/** What a terminal or SFTP view connects to. Contains no secrets. */
+export interface Target {
+  sessionId?: string;
+  host: string;
+  port: number;
+  username: string;
+  auth: "password" | "key" | "auto";
+  keyPath?: string | null;
+  label: string;
+}
+
+export interface ConnectRequest {
+  sessionId?: string;
+  host: string;
+  port: number;
+  username: string;
+  auth: string;
+  keyPath?: string | null;
+  password?: string;
+  passphrase?: string;
+  savePassword?: boolean;
+}
+
+export type PaneEvent =
+  | {
+      type: "hostKey";
+      requestId: string;
+      status: "new" | "changed";
+      host: string;
+      port: number;
+      algorithm: string;
+      fingerprint: string;
+      oldFingerprint?: string | null;
+    }
+  | { type: "banner"; message: string }
+  | { type: "closed"; reason: string; exitStatus?: number | null };
+
+export interface AppInfo {
+  version: string;
+  dataDir: string;
+  portable: boolean;
+  secretsSupported: boolean;
+  platform: string;
+  home: string;
+}
+
+export interface Entry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  isLink: boolean;
+  size: number;
+  mtime?: number | null;
+  perm?: string | null;
+  hidden: boolean;
+}
+
+export type TransferEvent =
+  | { type: "progress"; file: string; bytes: number; total: number; fileBytes: number; fileTotal: number; speed: number }
+  | { type: "fileDone"; file: string }
+  | { type: "skipped"; file: string; reason: string }
+  | { type: "finished"; ok: boolean; cancelled: boolean; error?: string | null; bytes: number; seconds: number };
+
+export interface ImportItem {
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  auth: "password" | "key";
+  keyPath?: string | null;
+  group: string;
+  source: string;
+  notes: string[];
+}
+
+export function toRequest(t: Target): ConnectRequest {
+  return { sessionId: t.sessionId, host: t.host, port: t.port, username: t.username, auth: t.auth, keyPath: t.keyPath };
+}
+
+export const api = {
+  appInfo: () => invoke<AppInfo>("app_info"),
+  settingsGet: (key: string) => invoke<string | null>("settings_get", { key }),
+  settingsSet: (key: string, value: string) => invoke<void>("settings_set", { key, value }),
+
+  sessionsList: () => invoke<{ sessions: SessionInfo[]; groups: string[] }>("sessions_list"),
+  sessionSave: (input: SessionInput) => invoke<{ id: string; warning?: string | null }>("session_save", { input }),
+  sessionDelete: (id: string) => invoke<void>("session_delete", { id }),
+  sessionDuplicate: (id: string) => invoke<string>("session_duplicate", { id }),
+  sessionMove: (id: string, group: string) => invoke<void>("session_move", { id, group }),
+  sessionForgetPassword: (id: string) => invoke<void>("session_forget_password", { id }),
+  groupCreate: (name: string) => invoke<void>("group_create", { name }),
+  groupRename: (old: string, next: string) => invoke<void>("group_rename", { old, new: next }),
+  groupDelete: (name: string) => invoke<void>("group_delete", { name }),
+  knownHosts: () =>
+    invoke<{ host: string; port: number; algorithm: string; fingerprint: string }[]>("known_hosts_list"),
+  knownHostForget: (host: string, port: number) => invoke<void>("known_host_forget", { host, port }),
+
+  sshOpen: (
+    paneId: string,
+    req: ConnectRequest,
+    cols: number,
+    rows: number,
+    onData: Channel<ArrayBuffer>,
+    onEvent: Channel<PaneEvent>,
+  ) =>
+    invoke<{ host: string; port: number; username: string; warning?: string | null }>("ssh_open", {
+      paneId,
+      req,
+      cols,
+      rows,
+      onData,
+      onEvent,
+    }),
+  sshWrite: (paneId: string, data: string) => invoke<void>("ssh_write", { paneId, data }),
+  sshResize: (paneId: string, cols: number, rows: number) => invoke<void>("ssh_resize", { paneId, cols, rows }),
+  sshClose: (paneId: string) => invoke<void>("ssh_close", { paneId }),
+  hostkeyAnswer: (requestId: string, accept: boolean) => invoke<void>("hostkey_answer", { requestId, accept }),
+
+  sftpOpen: (sftpId: string, req: ConnectRequest, startPath: string | null, onEvent: Channel<PaneEvent>) =>
+    invoke<{ home: string; start: string; host: string; username: string }>("sftp_open", {
+      sftpId,
+      req,
+      startPath,
+      onEvent,
+    }),
+  sftpClose: (sftpId: string) => invoke<void>("sftp_close", { sftpId }),
+  sftpList: (sftpId: string, path: string) => invoke<Entry[]>("sftp_list", { sftpId, path }),
+  sftpMkdir: (sftpId: string, path: string) => invoke<void>("sftp_mkdir", { sftpId, path }),
+  sftpRename: (sftpId: string, from: string, to: string) => invoke<void>("sftp_rename", { sftpId, from, to }),
+  sftpRemove: (sftpId: string, paths: string[]) => invoke<void>("sftp_remove", { sftpId, paths }),
+  sftpTransfer: (
+    sftpId: string,
+    transferId: string,
+    direction: "upload" | "download",
+    items: { src: string; destDir: string }[],
+    overwrite: boolean,
+    onEvent: Channel<TransferEvent>,
+  ) => invoke<void>("sftp_transfer", { sftpId, transferId, direction, items, overwrite, onEvent }),
+  sftpCancel: (transferId: string) => invoke<void>("sftp_cancel", { transferId }),
+  localList: (path: string) => invoke<Entry[]>("local_list", { path }),
+  localRoots: () => invoke<string[]>("local_roots"),
+  localMkdir: (path: string) => invoke<void>("local_mkdir", { path }),
+  localRename: (from: string, to: string) => invoke<void>("local_rename", { from, to }),
+  localRemove: (paths: string[]) => invoke<void>("local_remove", { paths }),
+
+  importDefaults: () => invoke<{ xshell: string[]; sshConfig?: string | null }>("import_defaults"),
+  importScan: (kind: "xshell" | "openssh", path: string) =>
+    invoke<{ items: ImportItem[]; warnings: string[]; source: string }>("import_scan", { kind, path }),
+  importApply: (items: ImportItem[], skipDuplicates: boolean) =>
+    invoke<{ added: number; skipped: number }>("import_apply", { items, skipDuplicates }),
+};
+
+export { Channel };
+
+let seq = 0;
+export function uid(prefix: string): string {
+  seq += 1;
+  return `${prefix}-${Date.now().toString(36)}-${seq}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+/** Parse "user@host:port" / "host" / "user@host" / "ssh user@host -p 2222". */
+export function parseQuick(s: string): { host: string; port: number; username: string } | null {
+  let t = s.trim();
+  if (!t) return null;
+  let port = 22;
+  const pm = t.match(/\s-p\s*(\d+)/);
+  if (pm) {
+    port = Number(pm[1]);
+    t = t.replace(pm[0], "");
+  }
+  t = t.replace(/^ssh\s+/, "").trim();
+  let username = "";
+  const at = t.lastIndexOf("@");
+  if (at >= 0) {
+    username = t.slice(0, at);
+    t = t.slice(at + 1);
+  }
+  const v6 = t.match(/^\[(.+)\](?::(\d+))?$/);
+  if (v6) {
+    t = v6[1];
+    if (v6[2]) port = Number(v6[2]);
+  } else {
+    const c = t.split(":");
+    if (c.length === 2 && /^\d+$/.test(c[1])) {
+      t = c[0];
+      port = Number(c[1]);
+    }
+  }
+  if (!t || /\s/.test(t) || !(port > 0 && port < 65536)) return null;
+  return { host: t, port, username };
+}
+
+export function sessionTarget(s: SessionInfo): Target {
+  return {
+    sessionId: s.id,
+    host: s.host,
+    port: s.port,
+    username: s.username,
+    auth: s.auth,
+    keyPath: s.keyPath,
+    label: s.name || `${s.username}@${s.host}`,
+  };
+}
+
+export function fmtSize(n: number): string {
+  if (n < 1024) return `${n} B`;
+  const u = ["KB", "MB", "GB", "TB"];
+  let v = n / 1024;
+  let i = 0;
+  while (v >= 1024 && i < u.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v.toFixed(v < 10 ? 1 : 0)} ${u[i]}`;
+}
+
+export function fmtTime(sec?: number | null): string {
+  if (!sec) return "";
+  const d = new Date(sec * 1000);
+  const p = (x: number) => String(x).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}

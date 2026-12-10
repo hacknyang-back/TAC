@@ -1,0 +1,88 @@
+// Small promise-based bus so non-React code (terminal controllers) can ask the user things.
+import type { PaneEvent } from "./api";
+
+export type HostKeyEvent = Extract<PaneEvent, { type: "hostKey" }>;
+
+export type DialogReq =
+  | {
+      kind: "password";
+      title: string;
+      detail: string;
+      label: string;
+      error?: string;
+      allowSave: boolean;
+      resolve: (v: { value: string; save: boolean } | null) => void;
+    }
+  | { kind: "text"; title: string; label: string; initial: string; okText?: string; resolve: (v: string | null) => void }
+  | { kind: "hostkey"; ev: HostKeyEvent; resolve: (v: boolean) => void }
+  | {
+      kind: "confirm";
+      title: string;
+      body: string;
+      okText: string;
+      danger?: boolean;
+      extra?: { label: string; value: string }[];
+      resolve: (v: string | null) => void;
+    }
+  | { kind: "paste"; text: string; dangerous: boolean; resolve: (v: boolean) => void };
+
+type Listener = (stack: DialogReq[]) => void;
+let stack: DialogReq[] = [];
+const listeners = new Set<Listener>();
+
+function push(d: DialogReq) {
+  stack = [...stack, d];
+  listeners.forEach((l) => l(stack));
+}
+export function popDialog(d: DialogReq) {
+  stack = stack.filter((x) => x !== d);
+  listeners.forEach((l) => l(stack));
+}
+export function onDialogs(l: Listener) {
+  listeners.add(l);
+  return () => listeners.delete(l);
+}
+
+export const ui = {
+  askSecret(o: { title: string; detail: string; label: string; error?: string; allowSave: boolean }) {
+    return new Promise<{ value: string; save: boolean } | null>((resolve) => push({ kind: "password", ...o, resolve }));
+  },
+  askText(title: string, label: string, initial = "", okText?: string) {
+    return new Promise<string | null>((resolve) => push({ kind: "text", title, label, initial, okText, resolve }));
+  },
+  askHostKey(ev: HostKeyEvent) {
+    return new Promise<boolean>((resolve) => push({ kind: "hostkey", ev, resolve }));
+  },
+  /** returns the chosen value ("ok" or one of extra[].value) or null if cancelled */
+  confirm(o: { title: string; body: string; okText?: string; danger?: boolean; extra?: { label: string; value: string }[] }) {
+    return new Promise<string | null>((resolve) =>
+      push({ kind: "confirm", title: o.title, body: o.body, okText: o.okText ?? "확인", danger: o.danger, extra: o.extra, resolve }),
+    );
+  },
+  confirmPaste(text: string, dangerous: boolean) {
+    return new Promise<boolean>((resolve) => push({ kind: "paste", text, dangerous, resolve }));
+  },
+};
+
+// --- toasts (non-blocking notices)
+export interface Toast {
+  id: number;
+  text: string;
+  kind: "info" | "error" | "ok";
+}
+let toasts: Toast[] = [];
+let toastSeq = 0;
+const toastListeners = new Set<(t: Toast[]) => void>();
+export function toast(text: string, kind: Toast["kind"] = "info") {
+  const t = { id: ++toastSeq, text, kind };
+  toasts = [...toasts, t];
+  toastListeners.forEach((l) => l(toasts));
+  window.setTimeout(() => {
+    toasts = toasts.filter((x) => x.id !== t.id);
+    toastListeners.forEach((l) => l(toasts));
+  }, kind === "error" ? 6000 : 3000);
+}
+export function onToasts(l: (t: Toast[]) => void) {
+  toastListeners.add(l);
+  return () => toastListeners.delete(l);
+}

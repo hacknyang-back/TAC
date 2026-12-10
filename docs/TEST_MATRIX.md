@@ -1,0 +1,109 @@
+# HackNyang TAC — 테스트 매트릭스
+
+상태: **PASS** / **FAIL** / **BLOCKED** / **NOT TESTED** (추정으로 PASS 처리 금지)
+검증자: **자동** = Claude Code가 스크립트·빌드로 확인 · **강사님** = 사람이 실제 Windows 앱에서 확인
+
+## 현재 요약 (2026-12-10)
+- **Linux 열**: 클라우드 Ubuntu 24.04에서 실제 OpenSSH 9.6 서버(loopback)를 대상으로 확인한 결과. 코어 로직과 UI 동작의 근거이지, Windows 품질의 근거가 아니다.
+- **Windows 열**: 필수 시나리오(T01~T29)는 전부 NOT TESTED. 강사님 PC(Windows 11 Pro)에서 MSVC 네이티브 빌드, 단위 테스트 5개, 첫 실행(창 표시)만 확인했다. 아래 "Windows 네이티브 빌드 검증" 표 참고.
+- Windows에서는 e2e 테스트를 돌리지 않았다(`TAC_E2E` 미설정 시 e2e 7개는 아무것도 하지 않고 통과로 표시되므로 PASS 근거가 아니다).
+- 강사님의 VM 대상 테스트: 2026-12-10 강사님이 Windows 빌드로 VM 안 노드에 SSH 접속이 잘 된다고 알려 주심. 인증 방식·호스트 키 창·접속 경로는 아직 확인받지 못해 T01·T02·T05는 NOT TESTED로 둔다.
+
+자동 테스트 실행: `cd src-tauri && TAC_E2E=1 cargo test e2e -- --nocapture --test-threads=1` (환경 변수는 `src/e2e.rs` 상단 참고)
+
+## 필수 시나리오
+| ID | 검증 내용 | 검증자 | Linux | Windows | 근거 / 비고 |
+|---|---|---|---|---|---|
+| T01 | 등록된 서버 더블클릭 접속 | 자동+강사님 | PASS | NOT TESTED | 앱 화면: 세션 등록 → 더블클릭 → 비밀번호 입력 → 접속 (`screenshots/linux-tabs.png`) |
+| T02 | 비밀번호 인증 | 자동 | PASS | NOT TESTED | e2e_01, 앱 화면에서도 확인 |
+| T03 | SSH 키 인증 (ed25519, RSA, 암호화된 키) | 자동 | PASS | NOT TESTED | e2e_03 |
+| T04 | 잘못된 인증정보 처리 | 자동 | PASS | NOT TESTED | e2e_02: 틀린 비밀번호, 비밀번호 없음, 틀린 키 암호, 미등록 키, 닫힌 포트 |
+| T05 | 최초 호스트 키 확인 | 자동 | PASS | NOT TESTED | e2e_01·04, 앱 화면에서 지문 대화상자 확인 |
+| T06 | 호스트 키 변경 차단 | 자동 | PASS | NOT TESTED | e2e_04: 저장된 지문과 다르면 "changed" 알림 후 차단, 자동 교체 없음. 변경 경고 대화상자 화면은 미확인 |
+| T07 | 10개 이상 동시 세션 | 자동 | PASS | NOT TESTED | e2e_05: 12세션 + 복제 1 (코어). 앱 화면에서 탭 10개는 미확인 |
+| T08 | 현재 세션 복제 | 자동 | PASS | NOT TESTED | e2e_05: 비밀번호 재입력 없이 새 연결. 앱 화면에서 Ctrl+Shift+D로 새 탭 확인 |
+| T09 | 터미널 화면 분할 | 자동 | PASS | NOT TESTED | 앱 화면: 오른쪽·아래 분할 후 각 패널 입력 (`screenshots/linux-split.png`) |
+| T10 | vim, htop 정상 동작 | 자동 | PASS | NOT TESTED | 앱 화면: htop, vim(한글 입력·저장), tmux 분할 (`screenshots/linux-htop.png`) |
+| T11 | UTF-8 한글 출력 | 자동 | PASS | NOT TESTED | e2e_01, 앱 화면 |
+| T11b | **한글 IME 조합 입력** | 강사님 | NOT TESTED | NOT TESTED | 자동화 불가. 조합 중 글자 깨짐·중복 입력 여부 확인 필요 |
+| T12 | 복사·붙여넣기 (선택 복사, 우클릭, Ctrl+Shift+C/V) | 강사님 | NOT TESTED | NOT TESTED | 코드 구현됨, 화면에서 미확인 |
+| T13 | 여러 줄 붙여넣기 확인, 제어문자 경고 | 강사님 | NOT TESTED | NOT TESTED | 코드 구현됨, 화면에서 미확인 |
+| T14 | 연결 끊김 감지 후 Enter 재접속 | 자동 | PASS | NOT TESTED | e2e_05: sshd KILL 즉시 감지, 정지(SIGSTOP)는 keepalive로 59초에 감지. 앱 화면에서 Enter 재접속 확인. 실제 네트워크 단절(랜선·VM 일시정지)은 미확인 |
+| T15 | 특정 탭 장애 시 다른 탭 정상 | 자동 | PASS | NOT TESTED | e2e_05: 1개 정지·1개 종료 상태에서 나머지 10개 1초 내 응답 |
+| T16 | SFTP 업로드 | 자동 | PASS | NOT TESTED | e2e_07 (코어). 화면에서는 다운로드만 확인 |
+| T17 | SFTP 다운로드 | 자동 | PASS | NOT TESTED | e2e_07, 앱 화면에서 더블클릭 다운로드 후 원본과 일치 (`screenshots/linux-sftp.png`) |
+| T18 | 1GB 전송 + SHA-256 비교 | 자동 | PASS | NOT TESTED | e2e_07: 1024MB 업로드·다운로드 모두 SHA-256 일치 |
+| T19 | 파일 전송 중 터미널 사용 | 자동 | PASS | NOT TESTED | e2e_07: 1GB 업로드 중 명령 왕복 최악 10ms |
+| T20 | 파일 충돌, 권한 오류 처리 | 자동 | PASS | NOT TESTED | e2e_07: 건너뛰기/덮어쓰기, `/root` 업로드 시 PERMISSION_DENIED. 충돌 대화상자 화면은 미확인 |
+| T21 | 전송 취소, 재시도 | 자동 | PASS | NOT TESTED | e2e_07: 취소 후 반쪽 파일 없음, 재시도 성공. 화면 버튼은 미확인 |
+| T22 | Xshell 세션 가져오기 | 자동+강사님 | NOT TESTED | NOT TESTED | 파서 단위 테스트만 통과(직접 만든 UTF-16 샘플). **실제 Xshell이 만든 .xsh 파일로는 한 번도 확인하지 않음** |
+| T23 | OpenSSH config 가져오기 | 자동 | NOT TESTED | NOT TESTED | 파서 단위 테스트만 통과. 화면 흐름 미확인 |
+| T24 | 인증정보 평문 저장 여부 | 자동 | BLOCKED | NOT TESTED | DPAPI는 Windows 전용. Linux 빌드는 저장 자체를 거부함. Windows에서 저장 후 `tac.db`를 열어 확인 필요 |
+| T25 | 종료 후 재실행 (작업 공간 복원) | 자동+강사님 | PASS | NOT TESTED | 앱 화면: 재실행 시 분할 배치까지 복원, 비밀번호가 필요한 탭은 Enter 대기 |
+| T26 | DPI 100/125/150%, 창 크기 변경 | 강사님 | NOT TESTED | NOT TESTED | |
+| T27 | 8시간 사용, 메모리 | 강사님 | NOT TESTED | NOT TESTED | |
+| T28 | Windows 설치·제거 | 강사님 | — | NOT TESTED | |
+| T29 | Portable 실행, 다른 PC에서 인증정보 복호화 불가 | 강사님 | — | NOT TESTED | `portable.flag` 로직은 코드 구현됨 |
+| T30 | 기존 버전에서 업그레이드 | — | — | — | LATER |
+
+## 추가 자동 검증 (Linux)
+| 항목 | 결과 | 근거 |
+|---|---|---|
+| PTY 크기 변경 반영 (100×30 → 132×43) | PASS | e2e_01 `stty size` |
+| Ctrl+C로 실행 중 명령 중단 (exit 130) | PASS | e2e_01 |
+| 셸 종료 시 종료 코드 전달, 탭은 유지 | PASS | e2e_01 |
+| 실패한 비밀번호가 다음 시도에 재사용되지 않음 | PASS | e2e_02 |
+| 거부한 호스트 키가 저장되지 않음 | PASS | e2e_04 |
+| SFTP 시작 경로 = 터미널 현재 디렉터리, 없는 경로면 홈 | PASS | e2e_07, 앱 화면(`/var/log`에서 열림) |
+| 폴더 재귀 전송(한글 이름), 심볼릭 링크 폴더 미추적 | PASS | e2e_07 |
+| 원격 mkdir, 이름 변경(중복 거부), 재귀 삭제 | PASS | e2e_07 |
+| 안전하지 않은 파일 이름·Windows 예약 이름 처리 | PASS | 단위 테스트 `sftp::tests::names` |
+| 세션·그룹 CRUD, 복제, 호스트 키 저장 | PASS | 단위 테스트 `store::tests` |
+| 프런트엔드 타입 검사·빌드 | PASS | `npm run build` |
+| Windows 타깃 컴파일 (DPAPI 코드 포함) | PASS | `x86_64-pc-windows-gnu` 교차 컴파일. MSVC 네이티브 빌드는 아래 표 참고. DPAPI 동작(T24)은 NOT TESTED |
+
+## Windows 네이티브 빌드 검증 (2026-12-10, 강사님 PC, 자동)
+환경: Windows 11 Pro 10.0.26300 · rustc 1.100.1 (x86_64-pc-windows-msvc) · Node.js 22.24.0 · VS 2022 Build Tools 17.14 + Windows SDK 10.0.26100 · WebView2 158.0.4370.61
+
+| 항목 | 결과 | 근거 |
+|---|---|---|
+| 프런트엔드 타입 검사·빌드 | PASS | `npm ci`, `npm run build` |
+| MSVC release 빌드 (`npm run tauri build`) | PASS | 8분 36초. `target\release\tac.exe` 17,051,648바이트. NASM이 없어 1차 실패 → `src-tauri/.cargo/config.toml`에 `AWS_LC_SYS_PREBUILT_NASM=1` 추가 후 성공 |
+| NSIS 설치 파일 생성 | PASS | `bundle\nsis\HackNyang TAC_0.1.0_x64-setup.exe` 4,964,961바이트. **설치 실행은 NOT TESTED** (T28) |
+| 단위 테스트 (`cargo test`) | PASS | 실제로 검증한 것은 5개: `import::tests` 3개, `sftp::tests::names`, `store::tests::crud_and_groups`. e2e 7개는 건너뜀 |
+| 첫 실행: 창 표시·화면 렌더링 | PASS | `tac.exe` 실행 → 창 제목 "HackNyang TAC", 응답 상태, 세션 목록·새 세션 대화상자 렌더링을 창 캡처로 확인 |
+| AhnLab V3 차단 여부 | 차단 없음 | 설치·빌드·실행 중 차단 메시지를 보지 못함. V3 설정은 변경하지 않음. V3 로그를 직접 열어 본 것은 아님 |
+| e2e (실제 SSH 서버 대상) | NOT TESTED | Windows에서 접속할 테스트 서버 정보(TAC_E2E_*)가 없어 실행하지 않음 |
+
+## 측정값 (참고용, Linux loopback, 디버그 빌드)
+Windows·실제 네트워크 수치가 아니다. Xshell/Xftp 비교는 아직 없다.
+
+| 항목 | 값 | 조건 |
+|---|---|---|
+| 접속+인증+셸 시작 | 232 ms | 비밀번호 인증, loopback |
+| 키 입력 에코 왕복 | 중앙값 2.0 ms, 최대 3.2 ms | 코어만, 화면 렌더링 제외 |
+| 12세션 순차 접속 | 1.6 s | |
+| 대량 출력 처리 | 33.5 MB/s | 코어만, 화면 렌더링 제외 |
+| SFTP 업로드 1GB | 8.0 s (128 MB/s) | russh-sftp 4.0, loopback |
+| SFTP 다운로드 1GB | 14.5 s (70 MB/s) | |
+| 정지된 서버 감지 | 59 s | keepalive 15초 × 3 |
+
+## Phase 00 벤치마크 (Windows, 강사님 PC) — 설치 파일 크기 외 전부 NOT TESTED
+| 항목 | 목표 | TAC | Xshell / Xftp |
+|---|---|---|---|
+| Cold start | 2초 이내 | | |
+| Warm start | 1초 이내 | | |
+| Idle 메모리 (TAC + WebView2 합계) | 150MB 이하 | | |
+| 탭 10개 메모리 | — | | |
+| 타이핑 체감 지연 | 차이 없음 | | |
+| `yes` 10초 출력 시 UI 응답·CPU | 끊김 없음 | | |
+| 1GB 업로드 / 다운로드 (VMware VM) | Xftp와 비슷 | | |
+| 설치 파일 크기 | — | 4.73 MiB (setup.exe), tac.exe 16.3 MiB | |
+
+## 알려진 문제·미구현
+- Windows에서는 첫 실행(창 표시)과 강사님의 VM 접속 1회만 있었다. 필수 시나리오는 아직 Windows에서 검증하지 않았다.
+- Windows(MSVC) 빌드에는 NASM 또는 `AWS_LC_SYS_PREBUILT_NASM=1`이 필요하다(`src-tauri/.cargo/config.toml`에 설정해 둠).
+- `cargo test`는 `TAC_E2E` 없이 돌리면 e2e 테스트가 건너뛰어졌는데도 "ok"로 표시된다. 결과를 읽을 때 주의.
+- 탐색기에서 TAC로 파일 직접 드롭, 탭을 끌어서 분할: 미구현(LATER).
+- Tauri `freezePrototype` 보안 옵션은 UI 라이브러리와 충돌해 껐다. CSP와 최소 capability는 적용 중.
+- Light 테마, 설정 화면, 가져오기 대화상자, 우클릭 메뉴, 터미널 검색, 탭 순서 드래그는 코드만 있고 화면 확인을 하지 않았다.

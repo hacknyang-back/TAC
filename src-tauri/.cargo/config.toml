@@ -1,0 +1,4 @@
+# Windows(MSVC) 빌드: NASM이 설치되어 있지 않아도 aws-lc-sys가 crate에 포함된
+# 미리 어셈블된 오브젝트를 쓰도록 한다. NASM이 PATH에 있으면 이 줄은 지워도 된다.
+[env]
+AWS_LC_SYS_PREBUILT_NASM = "1"
