@@ -39,6 +39,17 @@ Xshell·Xftp 없이 TAC 하나로 매일 하는 서버 작업을 하는 것이 �
 - **가져오기**: Xshell 세션(.xsh), OpenSSH config
 - **하지 않는 것**: 회원가입, 클라우드 계정, 텔레메트리, 로컬 리스닝 포트
 
+## 내려받기
+[`release/`](release) 폴더에 Windows 11 x64용 빌드가 있습니다.
+
+| 파일 | 용도 |
+|---|---|
+| `HackNyang TAC_0.1.0_x64-setup.exe` | 설치 파일. 시작 메뉴와 제거 항목이 생깁니다 |
+| `tac.exe` | 설치 없이 바로 실행하는 단일 파일 |
+
+WebView2 Runtime이 필요합니다(Windows 11은 기본 포함). 코드 서명이 없어서 처음 실행할 때 Windows SmartScreen이나 백신 경고가 뜰 수 있습니다.
+`main`에 push하면 GitHub Actions가 Windows에서 자동으로 빌드하고, 결과는 Actions 탭의 Artifacts에서 받을 수 있습니다.
+
 ## 문서
 - 규칙: [`CLAUDE.md`](CLAUDE.md) · 지시문 최종본: [`docs/MASTER_DIRECTIVE.md`](docs/MASTER_DIRECTIVE.md)
 - 요구사항: [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) · 테스트 현황: [`docs/TEST_MATRIX.md`](docs/TEST_MATRIX.md) · 결정 기록: [`docs/DECISIONS.md`](docs/DECISIONS.md)
