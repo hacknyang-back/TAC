@@ -1,5 +1,5 @@
 // Small promise-based bus so non-React code (terminal controllers) can ask the user things.
-import type { PaneEvent } from "./api";
+import { tildify, type PaneEvent } from "./api";
 
 export type HostKeyEvent = Extract<PaneEvent, { type: "hostKey" }>;
 
@@ -74,7 +74,7 @@ let toasts: Toast[] = [];
 let toastSeq = 0;
 const toastListeners = new Set<(t: Toast[]) => void>();
 export function toast(text: string, kind: Toast["kind"] = "info") {
-  const t = { id: ++toastSeq, text, kind };
+  const t = { id: ++toastSeq, text: tildify(text), kind };
   toasts = [...toasts, t];
   toastListeners.forEach((l) => l(toasts));
   window.setTimeout(() => {

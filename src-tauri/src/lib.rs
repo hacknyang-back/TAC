@@ -48,7 +48,6 @@ fn data_dir() -> (PathBuf, bool) {
 #[serde(rename_all = "camelCase")]
 struct AppInfo {
     version: String,
-    data_dir: String,
     portable: bool,
     secrets_supported: bool,
     platform: &'static str,
@@ -59,12 +58,24 @@ struct AppInfo {
 fn app_info(state: State<'_, AppState>) -> AppInfo {
     AppInfo {
         version: env!("CARGO_PKG_VERSION").into(),
-        data_dir: state.store.data_dir.to_string_lossy().into(),
         portable: state.portable,
         secrets_supported: secret::is_supported(),
         platform: std::env::consts::OS,
         home: dirs::home_dir().map(|h| h.to_string_lossy().to_string()).unwrap_or_default(),
     }
+}
+
+/// Opens the data folder in the file manager. The path itself is never sent to the UI (it holds the account name).
+#[tauri::command]
+fn open_data_dir(state: State<'_, AppState>) -> CmdResult<()> {
+    let dir = state.store.data_dir.clone();
+    #[cfg(windows)]
+    let r = std::process::Command::new("explorer").arg(&dir).spawn();
+    #[cfg(target_os = "macos")]
+    let r = std::process::Command::new("open").arg(&dir).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let r = std::process::Command::new("xdg-open").arg(&dir).spawn();
+    r.map(|_| ()).map_err(|_| CmdError::new("OPEN_FAILED", "데이터 폴더를 열 수 없습니다"))
 }
 
 #[tauri::command]
@@ -437,6 +448,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            open_data_dir,
             settings_get,
             settings_set,
             sessions_list,

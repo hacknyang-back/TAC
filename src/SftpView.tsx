@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { api, Channel, errCode, errMsg, fmtSize, fmtTime, toRequest, uid, type Entry, type PaneEvent, type Target, type TransferEvent } from "./api";
+import { api, Channel, errCode, errMsg, fmtSize, fmtTime, toRequest, tildify, uid, untildify, type Entry, type PaneEvent, type Target, type TransferEvent } from "./api";
 import { Icon } from "./icons";
 import { showMenu } from "./ContextMenu";
 import { toast, ui } from "./ui";
@@ -387,7 +387,7 @@ export function SftpView(props: { target: Target; startPath: string | null; home
             {transfers.map((t) => (
               <div key={t.id} className={"xfer " + t.state}>
                 <span className="xfer-dir">{t.direction === "upload" ? "↑" : "↓"}</span>
-                <span className="xfer-name" title={t.file || t.label}>{t.label}</span>
+                <span className="xfer-name" title={tildify(t.file || t.label)}>{tildify(t.label)}</span>
                 <div className="bar">
                   <div style={{ width: `${t.total ? Math.min(100, (t.bytes / t.total) * 100) : t.state === "done" ? 100 : 0}%` }} />
                 </div>
@@ -439,7 +439,7 @@ function FilePanel(p: {
   const [pathInput, setPathInput] = useState(p.state.path);
   const [sort, setSort] = useState<{ key: "name" | "size" | "mtime"; asc: boolean }>({ key: "name", asc: true });
   const [dropOver, setDropOver] = useState(false);
-  useEffect(() => setPathInput(p.state.path), [p.state.path]);
+  useEffect(() => setPathInput(p.side === "local" ? tildify(p.state.path) : p.state.path), [p.state.path, p.side]);
 
   const rows = useMemo(() => {
     const list = p.state.entries.filter((e) => p.showHidden || !e.hidden);
@@ -530,7 +530,7 @@ function FilePanel(p: {
         className="path-bar"
         onSubmit={(e) => {
           e.preventDefault();
-          p.navigate(pathInput.trim());
+          p.navigate(p.side === "local" ? untildify(pathInput.trim()) : pathInput.trim());
         }}
       >
         <input value={pathInput} onChange={(e) => setPathInput(e.target.value)} spellCheck={false} disabled={p.disabled} placeholder={p.side === "local" ? "드라이브 목록" : ""} />

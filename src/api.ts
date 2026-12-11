@@ -5,9 +5,36 @@ export interface CmdError {
   message: string;
 }
 
+// ---------------------------------------------------------------- privacy: never show the user's home path
+// The Windows home folder carries the account name (C:\Users\<name>). Everything the UI displays goes through
+// tildify() so it reads "~\Downloads"; inputs go through untildify() before they reach the backend.
+let HOME = "";
+const reEsc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+let homeRe: RegExp | null = null;
+export function setHome(h: string) {
+  HOME = (h || "").replace(/[\\/]+$/, "");
+  if (!HOME) {
+    homeRe = null;
+    return;
+  }
+  // match both separators, case-insensitive (Windows), only at a path boundary
+  const pat = HOME.split(/[\\/]/).map(reEsc).join("[\\\\/]");
+  homeRe = new RegExp(pat + "(?=$|[\\\\/\\s'\":])", "gi");
+}
+export function tildify(s: string): string {
+  if (!homeRe || !s) return s;
+  return s.replace(homeRe, "~");
+}
+export function untildify(s: string): string {
+  if (!HOME) return s;
+  if (s === "~") return HOME;
+  if (/^~[\\/]/.test(s)) return HOME + s.slice(1);
+  return s;
+}
+
 export function errMsg(e: unknown): string {
-  if (e && typeof e === "object" && "message" in e) return String((e as CmdError).message);
-  return String(e);
+  if (e && typeof e === "object" && "message" in e) return tildify(String((e as CmdError).message));
+  return tildify(String(e));
 }
 export function errCode(e: unknown): string {
   if (e && typeof e === "object" && "code" in e) return String((e as CmdError).code);
@@ -81,7 +108,6 @@ export type PaneEvent =
 
 export interface AppInfo {
   version: string;
-  dataDir: string;
   portable: boolean;
   secretsSupported: boolean;
   platform: string;
@@ -123,6 +149,7 @@ export function toRequest(t: Target): ConnectRequest {
 
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
+  openDataDir: () => invoke<void>("open_data_dir"),
   settingsGet: (key: string) => invoke<string | null>("settings_get", { key }),
   settingsSet: (key: string, value: string) => invoke<void>("settings_set", { key, value }),
 
