@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { open as openFile } from "@tauri-apps/plugin-dialog";
-import { api, errMsg, type SessionInfo } from "./api";
+import { api, errMsg, tildify, untildify, type SessionInfo } from "./api";
 import { Modal } from "./Dialogs";
 import { toast } from "./ui";
 
@@ -20,7 +20,7 @@ export function SessionDialog(props: {
   const [auth, setAuth] = useState<"password" | "key">(s?.auth ?? "password");
   const [password, setPassword] = useState("");
   const [savePw, setSavePw] = useState(s?.hasPassword ?? false);
-  const [keyPath, setKeyPath] = useState(s?.keyPath ?? "");
+  const [keyPath, setKeyPath] = useState(tildify(s?.keyPath ?? ""));
   const [passphrase, setPassphrase] = useState("");
   const [group, setGroup] = useState(s?.group ?? props.defaultGroup ?? "");
   const [description, setDescription] = useState(s?.description ?? "");
@@ -46,7 +46,7 @@ export function SessionDialog(props: {
         port: p,
         username: username.trim(),
         auth,
-        keyPath: auth === "key" ? keyPath.trim() || null : null,
+        keyPath: auth === "key" ? untildify(keyPath.trim()) || null : null,
         group: group.trim(),
         description,
         password: pw,

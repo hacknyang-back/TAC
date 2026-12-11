@@ -20,8 +20,8 @@ export function SettingsDialog(props: { settings: Settings; info: AppInfo | null
     <Modal title="설정" width={520} onClose={props.onClose} footer={<button type="button" className="btn primary" onClick={props.onClose}>닫기</button>}>
       <h4>화면</h4>
       <div className="seg">
-        <button type="button" className={s.theme === "dark" ? "on" : ""} onClick={() => updateSettings({ theme: "dark" })}>어두운 테마</button>
-        <button type="button" className={s.theme === "light" ? "on" : ""} onClick={() => updateSettings({ theme: "light" })}>밝은 테마</button>
+        <button type="button" className={s.theme === "black" ? "on" : ""} onClick={() => updateSettings({ theme: "black" })}>블랙 (기본)</button>
+        <button type="button" className={s.theme === "dracula" ? "on" : ""} onClick={() => updateSettings({ theme: "dracula" })}>Dracula</button>
       </div>
       <div className="grid2">
         <label className="field span2">
@@ -64,7 +64,8 @@ export function SettingsDialog(props: { settings: Settings; info: AppInfo | null
           <div>
             <div><b>HackNyang TAC</b> {props.info.version} {props.info.portable && <span className="badge">Portable</span>}</div>
             <div className="muted small">Terminal Access Center · Connect Fast. Work Seamlessly.</div>
-            <div className="muted small mono" title="데이터 저장 위치">{props.info.dataDir}</div>
+            {/* the data folder path contains the Windows account name: never print it, only open it */}
+            <button type="button" className="btn small" onClick={() => api.openDataDir().catch(() => {})}>데이터 폴더 열기</button>
           </div>
         </div>
       )}

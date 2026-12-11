@@ -13,8 +13,8 @@
 Xshell·Xftp 없이 TAC 하나로 매일 하는 서버 작업을 하는 것이 목표입니다.
 기능 수가 아니라 매일 쓰는 기능의 완성도를 기준으로 만듭니다. 설치 파일은 약 4.7MB입니다.
 
-> **현재 상태: v0.1.0 (개발 중)**
-> Windows 11에서 빌드와 첫 실행까지 확인했습니다. 필수 시나리오의 Windows 검증은 아직 진행 전입니다.
+> **현재 상태: v1.2.0 (개발 중)**
+> v0.1.0을 하루 써 본 피드백으로 분할 창, 테마, 새 탭 화면을 고쳤습니다. 필수 시나리오의 Windows 검증은 아직 진행 전입니다. 버전 번호는 0.1.1 대신 1.2.0으로 정했습니다.
 > 무엇이 확인됐고 무엇이 안 됐는지는 [`docs/TEST_MATRIX.md`](docs/TEST_MATRIX.md)에 그대로 적어 둡니다.
 
 ## 화면
@@ -29,10 +29,12 @@ Xshell·Xftp 없이 TAC 하나로 매일 하는 서버 작업을 하는 것이 �
 | ![htop 실행 화면](docs/screenshots/linux-htop.png) | ![Windows 11에서 새 세션 대화상자가 열린 화면](docs/windows-first-run.png) |
 | 전체 화면 프로그램도 그대로 동작합니다 | 새 세션 등록 대화상자 |
 
-탭·분할·SFTP·htop 화면은 Linux 빌드에서, Windows 11 첫 실행 화면은 Windows 빌드에서 찍었습니다.
+화면 사진은 v0.1.0 기준입니다. 탭·분할·SFTP·htop 화면은 Linux 빌드에서, Windows 11 첫 실행 화면은 Windows 빌드에서 찍었습니다.
 
 ## 주요 기능
-- **SSH 터미널**: 탭, 화면 분할, 세션 복제, 끊기면 Enter로 다시 연결
+- **SSH 터미널**: 탭, 화면 분할(창마다 독립 세션, 하나씩 닫기), 세션 복제, 끊기면 Enter로 다시 연결
+- **빠른 시작**: 새 탭에 검색창과 세션 타일, 최근 접속순
+- **테마**: 블랙(기본) / Dracula
 - **SFTP**: 로컬·원격 2단 보기, 폴더째 전송, 충돌 시 건너뛰기/덮어쓰기, 취소·재시도
 - **인증**: 비밀번호, SSH 키(ed25519, RSA, 암호가 걸린 키)
 - **보안**: 비밀번호는 Windows DPAPI로만 저장, 호스트 키가 바뀌면 접속 차단
@@ -40,15 +42,16 @@ Xshell·Xftp 없이 TAC 하나로 매일 하는 서버 작업을 하는 것이 �
 - **하지 않는 것**: 회원가입, 클라우드 계정, 텔레메트리, 로컬 리스닝 포트
 
 ## 내려받기
-[`release/`](release) 폴더에 Windows 11 x64용 빌드가 있습니다.
+Windows 11 x64용 설치 파일과 단일 실행 파일은 [Releases](https://github.com/hacknyang-back/TAC/releases)에 올립니다.
+버전 태그(`v*`)를 push하면 GitHub Actions가 Windows에서 빌드해 Releases에 붙입니다. `main`에 push할 때마다 만든 빌드는 Actions 탭의 Artifacts에서 받을 수 있습니다.
 
 | 파일 | 용도 |
 |---|---|
-| `HackNyang TAC_0.1.0_x64-setup.exe` | 설치 파일. 시작 메뉴와 제거 항목이 생깁니다 |
+| `HackNyang TAC_<버전>_x64-setup.exe` | 설치 파일. 시작 메뉴와 제거 항목이 생깁니다 |
 | `tac.exe` | 설치 없이 바로 실행하는 단일 파일 |
 
 WebView2 Runtime이 필요합니다(Windows 11은 기본 포함). 코드 서명이 없어서 처음 실행할 때 Windows SmartScreen이나 백신 경고가 뜰 수 있습니다.
-`main`에 push하면 GitHub Actions가 Windows에서 자동으로 빌드하고, 결과는 Actions 탭의 Artifacts에서 받을 수 있습니다.
+배포용 exe는 개인 PC가 아니라 GitHub Actions에서만 만듭니다. 개인 PC에서 빌드하면 빌드 폴더 경로(사용자 이름 포함)가 exe 안에 들어가기 때문입니다.
 
 ## 문서
 - 규칙: [`CLAUDE.md`](CLAUDE.md) · 지시문 최종본: [`docs/MASTER_DIRECTIVE.md`](docs/MASTER_DIRECTIVE.md)
@@ -94,7 +97,8 @@ src-tauri/src/
 | Ctrl+Shift+C / V | 복사 / 붙여넣기 (Ctrl+Insert / Shift+Insert도 가능) |
 | Ctrl+Shift+F | 터미널에서 찾기 |
 | Ctrl+Tab, Alt+1~9 | 탭 이동 |
-| Ctrl+Shift+W | 탭 닫기 |
+| Ctrl+Shift+T | 새 탭 (빠른 시작) |
+| Ctrl+Shift+W | 분할된 탭에서는 포커스된 창 하나만, 아니면 탭 닫기 |
 | Ctrl+Shift+R | 다시 연결 (끊긴 탭에서는 Enter) |
 | Ctrl+Shift+N / L / B | 새 세션 / 빠른 연결 / 세션 목록 숨기기 |
 | Ctrl+마우스 휠 | 글자 크기 |

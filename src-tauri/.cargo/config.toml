@@ -2,3 +2,7 @@
 # 미리 어셈블된 오브젝트를 쓰도록 한다. NASM이 PATH에 있으면 이 줄은 지워도 된다.
 [env]
 AWS_LC_SYS_PREBUILT_NASM = "1"
+
+# 배포 exe 안에 PDB 전체 경로(빌드한 PC의 사용자 폴더)가 들어가지 않게 파일 이름만 남긴다.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "link-arg=/PDBALTPATH:%_PDB%"]

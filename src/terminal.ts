@@ -18,6 +18,9 @@ export interface PaneHooks {
   onContextMenu: (x: number, y: number, pane: PaneController) => void;
   onFocus: (pane: PaneController) => void;
   onChange: () => void;
+  /** a connection attempt succeeded (used for "recent" ordering and to wake restored sibling panes) */
+  onConnected: (pane: PaneController) => void;
+  onRename: (pane: PaneController) => void;
 }
 
 const DIM = "\x1b[90m";
@@ -31,6 +34,10 @@ export class PaneController {
   statusText = "";
   cwd: string | null = null;
   remoteTitle = "";
+  /** restored from the last workspace and still waiting for its first connect */
+  pendingRestore = false;
+  /** name the user gave this pane (split panes can be renamed like tabs) */
+  customLabel: string | undefined = undefined;
   readonly term: Terminal;
   readonly el: HTMLDivElement;
   private fit = new FitAddon();
@@ -128,7 +135,16 @@ export class PaneController {
   }
 
   get label() {
-    return this.target.label;
+    return this.customLabel ?? this.target.label;
+  }
+
+  /** same menu as a right-click inside the terminal */
+  openMenu(x: number, y: number) {
+    this.hooks.onContextMenu(x, y, this);
+  }
+
+  requestRename() {
+    this.hooks.onRename(this);
   }
 
   attach(host: HTMLElement) {
@@ -272,6 +288,7 @@ export class PaneController {
   /** Connect (or reconnect). Prompts for missing credentials. */
   async connect(secrets?: { password?: string; passphrase?: string; savePassword?: boolean; username?: string }): Promise<void> {
     if (this.disposed || this.status === "connecting") return;
+    this.pendingRestore = false;
     const seq = ++this.connectSeq;
     this.setStatus("connecting", "연결 중");
     const t = this.target;
@@ -310,8 +327,12 @@ export class PaneController {
       this.lastSize = { cols: this.term.cols, rows: this.term.rows };
       this.setStatus("connected", `${r.username}@${r.host}:${r.port}`);
       if (r.warning) toast(r.warning, "error");
+      this.hooks.onConnected(this);
       // dialogs (host key / password) took the focus: give it back so the user can type right away
-      if (this.el.offsetParent !== null && !document.querySelector(".modal-back")) this.term.focus();
+      // (but never steal it from another pane the user is already typing in)
+      const ae = document.activeElement;
+      const free = !ae || !ae.classList.contains("xterm-helper-textarea") || this.el.contains(ae);
+      if (free && this.el.offsetParent !== null && !document.querySelector(".modal-back")) this.term.focus();
     } catch (e) {
       if (seq !== this.connectSeq) return;
       const code = errCode(e);
@@ -350,6 +371,7 @@ export class PaneController {
   idleHint() {
     const t = this.target;
     this.term.write(`${DIM}${t.username ? t.username + "@" : ""}${t.host}:${t.port} — Enter 키를 누르면 연결합니다.${RST}\r\n`);
+    this.pendingRestore = true;
     this.setStatus("disconnected", "연결 안 됨");
   }
 

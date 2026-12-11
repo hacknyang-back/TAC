@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, errMsg, parseQuick, sessionTarget, uid, type AppInfo, type SessionInfo, type Target } from "./api";
+import { api, errMsg, parseQuick, sessionTarget, setHome, uid, type AppInfo, type SessionInfo, type Target } from "./api";
 import { ContextMenuHost, showMenu, type MenuItem } from "./ContextMenu";
 import { DialogHost, ToastHost } from "./Dialogs";
 import { Icon } from "./icons";
@@ -32,9 +32,13 @@ interface SftpTab {
   target: Target;
   startPath: string | null;
 }
-type Tab = TermTab | SftpTab;
+interface HomeTab {
+  id: string;
+  kind: "home";
+}
+type Tab = TermTab | SftpTab | HomeTab;
 
-type SavedNode = { kind: "pane"; target: Target } | { kind: "split"; dir: "row" | "col"; ratio: number; a: SavedNode; b: SavedNode };
+type SavedNode = { kind: "pane"; target: Target; custom?: string } | { kind: "split"; dir: "row" | "col"; ratio: number; a: SavedNode; b: SavedNode };
 
 function paneIds(n: LayoutNode): string[] {
   return n.kind === "pane" ? [n.paneId] : [...paneIds(n.a), ...paneIds(n.b)];
@@ -54,7 +58,7 @@ function setRatio(n: LayoutNode, id: string, ratio: number): LayoutNode {
 function saveNode(n: LayoutNode): SavedNode | null {
   if (n.kind === "pane") {
     const p = getPane(n.paneId);
-    return p ? { kind: "pane", target: p.target } : null;
+    return p ? { kind: "pane", target: p.target, custom: p.customLabel } : null;
   }
   const a = saveNode(n.a);
   const b = saveNode(n.b);
@@ -78,6 +82,7 @@ export function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [quick, setQuick] = useState("");
   const [dragTab, setDragTab] = useState<string | null>(null);
+  const [recent, setRecent] = useState<Record<string, number>>({});
   const quickRef = useRef<HTMLInputElement>(null);
   const ready = useRef(false);
 
@@ -106,28 +111,51 @@ export function App() {
   // ---------------------------------------------------------------- pane / tab actions
 
   const actions = useRef({
-    shortcut: (_e: KeyboardEvent): boolean => false,
+    shortcut: (_e: KeyboardEvent, _p?: PaneController): boolean => false,
     paneMenu: (_x: number, _y: number, _p: PaneController) => {},
     paneFocus: (_p: PaneController) => {},
+    paneConnected: (_p: PaneController) => {},
+    renamePane: (_p: PaneController) => {},
   });
 
   const newPane = useCallback((target: Target): PaneController => {
     const p = new PaneController(uid("pane"), target, {
-      onShortcut: (e) => actions.current.shortcut(e),
+      onShortcut: (e, pane) => actions.current.shortcut(e, pane),
       onContextMenu: (x, y, pane) => actions.current.paneMenu(x, y, pane),
       onFocus: (pane) => actions.current.paneFocus(pane),
       onChange: () => setTick((t) => t + 1),
+      onConnected: (pane) => actions.current.paneConnected(pane),
+      onRename: (pane) => actions.current.renamePane(pane),
     });
     registerPane(p);
     return p;
+  }, []);
+
+  const placeTab = useCallback((tab: Tab) => {
+    const homeId = activeRef.current; // read now: the updater below runs later
+    setTabs((ts) => {
+      const i = ts.findIndex((t) => t.id === homeId && t.kind === "home");
+      if (i < 0) return [...ts, tab];
+      const n = [...ts];
+      n[i] = tab;
+      return n;
+    });
+    setActiveId(tab.id);
+    activeRef.current = tab.id;
+  }, []);
+
+  const openHome = useCallback(() => {
+    const tab: HomeTab = { id: uid("tab"), kind: "home" };
+    setTabs((ts) => [...ts, tab]);
+    setActiveId(tab.id);
+    setSearchOpen(false);
   }, []);
 
   const openTerminal = useCallback(
     (target: Target, autoConnect = true) => {
       const p = newPane(target);
       const tab: TermTab = { id: uid("tab"), kind: "term", root: { kind: "pane", paneId: p.id }, activePane: p.id };
-      setTabs((ts) => [...ts, tab]);
-      setActiveId(tab.id);
+      placeTab(tab);
       setSearchOpen(false);
       requestAnimationFrame(() => {
         if (autoConnect) p.connect();
@@ -136,14 +164,16 @@ export function App() {
       });
       return tab;
     },
-    [newPane],
+    [newPane, placeTab],
   );
 
-  const openSftp = useCallback((target: Target, startPath: string | null) => {
-    const tab: SftpTab = { id: uid("tab"), kind: "sftp", title: `SFTP ${target.label}`, target, startPath };
-    setTabs((ts) => [...ts, tab]);
-    setActiveId(tab.id);
-  }, []);
+  const openSftp = useCallback(
+    (target: Target, startPath: string | null) => {
+      const tab: SftpTab = { id: uid("tab"), kind: "sftp", title: `SFTP ${target.label}`, target, startPath };
+      placeTab(tab);
+    },
+    [placeTab],
+  );
 
   const closeTab = useCallback((id: string) => {
     const ts = tabsRef.current;
@@ -159,6 +189,26 @@ export function App() {
       if (next?.kind === "term") requestAnimationFrame(() => getPane(next.activePane)?.focus());
     }
   }, []);
+
+  const requestCloseTab = useCallback(
+    async (id: string) => {
+      const t = tabsRef.current.find((x) => x.id === id);
+      if (t?.kind === "term") {
+        const live = paneIds(t.root).filter((pid) => getPane(pid)?.status === "connected").length;
+        if (live >= 2) {
+          const ok = await ui.confirm({
+            title: "탭 닫기",
+            body: `이 탭의 분할 창 ${live}개가 모두 연결 종료됩니다. 창 하나만 닫으려면 그 창의 X 버튼이나 Ctrl+Shift+W를 쓰세요.`,
+            okText: "탭 전체 닫기",
+            danger: true,
+          });
+          if (ok !== "ok") return;
+        }
+      }
+      closeTab(id);
+    },
+    [closeTab],
+  );
 
   const closePane = useCallback(
     (paneId: string) => {
@@ -240,11 +290,12 @@ export function App() {
   );
 
   const renameTab = useCallback(async (tab: Tab) => {
+    if (tab.kind === "home") return;
     const cur = tab.kind === "term" ? tab.custom ?? getPane(tab.activePane)?.label ?? "" : tab.title;
     const n = await ui.askText("탭 이름 바꾸기", "탭 이름", cur, "변경");
     if (n === null) return;
     setTabs((ts) =>
-      ts.map((t) => (t.id !== tab.id ? t : t.kind === "term" ? { ...t, custom: n.trim() || undefined } : { ...t, title: n.trim() || t.title })),
+      ts.map((t) => (t.id !== tab.id ? t : t.kind === "term" ? { ...t, custom: n.trim() || undefined } : t.kind === "sftp" ? { ...t, title: n.trim() || t.title } : t)),
     );
   }, []);
 
@@ -261,7 +312,8 @@ export function App() {
   // ---------------------------------------------------------------- shortcuts (shared by terminal + window)
 
   const handleShortcut = useCallback(
-    (e: KeyboardEvent): boolean => {
+    (e: KeyboardEvent, pane?: PaneController): boolean => {
+      // the pane the key was typed in wins over the remembered active pane (focus events can lag)
       const cs = e.ctrlKey && e.shiftKey && !e.altKey;
       if (e.ctrlKey && !e.altKey && e.code === "Tab") {
         cycleTab(e.shiftKey ? -1 : 1);
@@ -275,19 +327,23 @@ export function App() {
       if (!cs) return false;
       switch (e.code) {
         case "KeyD":
-          duplicate();
+          duplicate(pane);
           return true;
         case "KeyF":
           setSearchOpen(true);
           return true;
-        case "KeyW":
-          if (activeRef.current) closeTab(activeRef.current);
+        case "KeyW": {
+          // split tab: close only the focused pane (Xshell-like); otherwise close the tab
+          const t = tabsRef.current.find((x) => x.id === activeRef.current);
+          if (t?.kind === "term" && t.root.kind === "split") closePane(pane && paneIds(t.root).includes(pane.id) ? pane.id : t.activePane);
+          else if (t) closeTab(t.id);
           return true;
+        }
         case "KeyE":
-          split("row");
+          split("row", pane);
           return true;
         case "KeyO":
-          split("col");
+          split("col", pane);
           return true;
         case "KeyB":
           updateSettings({ sidebarVisible: !getSettings().sidebarVisible });
@@ -295,23 +351,35 @@ export function App() {
         case "KeyN":
           setSessionDlg({});
           return true;
+        case "KeyT":
+          openHome();
+          return true;
         case "KeyL":
           quickRef.current?.focus();
           return true;
         case "KeyS":
-          sftpForActive();
+          sftpForActive(pane);
           return true;
         case "KeyR": {
           const t = tabsRef.current.find((x) => x.id === activeRef.current);
-          const p = t?.kind === "term" ? getPane(t.activePane) : null;
+          const p = pane ?? (t?.kind === "term" ? getPane(t.activePane) : null);
           if (p) p.disconnect().then(() => p.connect());
           return true;
         }
       }
       return false;
     },
-    [cycleTab, selectTab, duplicate, closeTab, split, sftpForActive],
+    [cycleTab, selectTab, duplicate, closeTab, closePane, split, sftpForActive, openHome],
   );
+
+  const renamePane = useCallback(async (p: PaneController) => {
+    const n = await ui.askText("창 이름 바꾸기", "창 이름 (비우면 원래 이름)", p.label, "변경");
+    if (n === null) return;
+    p.customLabel = n.trim() || undefined;
+    setTick((t) => t + 1);
+    setTabs((ts) => [...ts]); // persist workspace
+    p.focus();
+  }, []);
 
   const paneMenu = useCallback(
     (x: number, y: number, p: PaneController) => {
@@ -330,15 +398,37 @@ export function App() {
         "sep",
         { label: "다시 연결", shortcut: "Ctrl+Shift+R", onClick: () => p.disconnect().then(() => p.connect()) },
         { label: "화면 지우기 (스크롤백 포함)", onClick: () => p.term.clear() },
-        ...(multi ? [{ label: "이 패널 닫기", danger: true, onClick: () => closePane(p.id) } as MenuItem] : []),
+        { label: multi ? "이 창 이름 바꾸기" : "탭 이름 바꾸기", onClick: () => (multi ? renamePane(p) : tab && renameTab(tab)) },
+        "sep",
+        multi
+          ? ({ label: "이 창 닫기", shortcut: "Ctrl+Shift+W", danger: true, onClick: () => closePane(p.id) } as MenuItem)
+          : ({ label: "탭 닫기", shortcut: "Ctrl+Shift+W", danger: true, onClick: () => tab && requestCloseTab(tab.id) } as MenuItem),
       ];
       showMenu(x, y, items);
     },
-    [duplicate, split, sftpForActive, closePane],
+    [duplicate, split, sftpForActive, closePane, renamePane, renameTab, requestCloseTab],
   );
 
   actions.current.shortcut = handleShortcut;
   actions.current.paneMenu = paneMenu;
+  actions.current.renamePane = renamePane;
+  actions.current.paneConnected = (p) => {
+    const sid = p.target.sessionId;
+    if (sid) {
+      setRecent((r) => {
+        const n = { ...r, [sid]: Date.now() };
+        api.settingsSet("recent", JSON.stringify(n)).catch(() => {});
+        return n;
+      });
+    }
+    // restored split panes of the same server: one Enter (and one password) wakes them all
+    const tab = tabsRef.current.find((t) => t.kind === "term" && paneIds(t.root).includes(p.id)) as TermTab | undefined;
+    if (!tab) return;
+    paneIds(tab.root).forEach((pid) => {
+      const o = getPane(pid);
+      if (o && o !== p && o.pendingRestore && o.target.host === p.target.host && o.target.port === p.target.port) o.connect();
+    });
+  };
   actions.current.paneFocus = (p) => {
     setTabs((ts) => {
       const tab = ts.find((t) => t.kind === "term" && paneIds(t.root).includes(p.id)) as TermTab | undefined;
@@ -376,8 +466,15 @@ export function App() {
     const off = onSettings(setSettings);
     (async () => {
       const [i, s, list] = await Promise.all([api.appInfo(), loadSettings(), reload()]);
+      setHome(i.home);
       setInfo(i);
       setSettings(s);
+      try {
+        const r = await api.settingsGet("recent");
+        if (r) setRecent(JSON.parse(r));
+      } catch {
+        /* none yet */
+      }
       if (s.restoreWorkspace) {
         try {
           const raw = await api.settingsGet("workspace");
@@ -397,6 +494,7 @@ export function App() {
                 } else target = { ...target, sessionId: undefined, auth: "auto" };
               }
               const p = newPane(target);
+              p.customLabel = n.custom;
               toStart.push({ p, auto });
               return { kind: "pane", paneId: p.id };
             };
@@ -455,14 +553,15 @@ export function App() {
   })();
 
   const tabStatus = (t: Tab) => {
-    if (t.kind === "sftp") return "sftp";
+    if (t.kind !== "term") return t.kind;
     const st = paneIds(t.root).map((id) => getPane(id)?.status ?? "idle");
     if (st.includes("connecting")) return "connecting";
     if (st.every((s) => s === "connected")) return "connected";
     if (st.includes("connected")) return "partial";
     return "disconnected";
   };
-  const tabTitle = (t: Tab) => (t.kind === "sftp" ? t.title : t.custom ?? getPane(t.activePane)?.label ?? "터미널");
+  const tabTitle = (t: Tab) =>
+    t.kind === "home" ? "새 탭" : t.kind === "sftp" ? t.title : t.custom ?? getPane(t.activePane)?.label ?? "터미널";
 
   const tabMenu = (e: React.MouseEvent, t: Tab) => {
     e.preventDefault();
@@ -479,9 +578,11 @@ export function App() {
             { label: "아래로 분할", shortcut: "Ctrl+Shift+O", onClick: () => split("col", p) },
             "sep",
           ] as MenuItem[])
-        : ([{ label: "이 서버에 터미널 열기", onClick: () => openTerminal({ ...t.target }) }, "sep"] as MenuItem[])),
-      { label: "탭 이름 바꾸기", onClick: () => renameTab(t) },
-      { label: "탭 닫기", shortcut: "Ctrl+Shift+W", onClick: () => closeTab(t.id) },
+        : t.kind === "sftp"
+          ? ([{ label: "이 서버에 터미널 열기", onClick: () => openTerminal({ ...t.target }) }, "sep"] as MenuItem[])
+          : []),
+      ...(t.kind !== "home" ? [{ label: "탭 이름 바꾸기", onClick: () => renameTab(t) } as MenuItem] : []),
+      { label: "탭 닫기", shortcut: t.kind === "term" && t.root.kind === "split" ? undefined : "Ctrl+Shift+W", onClick: () => requestCloseTab(t.id) },
       {
         label: "다른 탭 모두 닫기",
         disabled: tabs.length < 2,
@@ -589,7 +690,7 @@ export function App() {
           </>
         )}
         <section className="work">
-          {tabs.length > 0 && (
+          {(
             <div className="tabbar" role="tablist">
               {tabs.map((t, i) => (
                 <div
@@ -615,13 +716,19 @@ export function App() {
                     if (e.button === 0) selectTab(t.id);
                     if (e.button === 1) {
                       e.preventDefault();
-                      closeTab(t.id);
+                      requestCloseTab(t.id);
                     }
                   }}
                   onDoubleClick={() => renameTab(t)}
                   onContextMenu={(e) => tabMenu(e, t)}
                 >
-                  {t.kind === "sftp" ? <Icon name="transfer" size={13} className="tab-ico" /> : <span className={"dot " + tabStatus(t)} />}
+                  {t.kind === "sftp" ? (
+                    <Icon name="transfer" size={13} className="tab-ico" />
+                  ) : t.kind === "home" ? (
+                    <Icon name="terminal" size={13} className="tab-ico" />
+                  ) : (
+                    <span className={"dot " + tabStatus(t)} />
+                  )}
                   <span className="tab-title">{tabTitle(t)}</span>
                   <button
                     className="tab-close"
@@ -629,24 +736,40 @@ export function App() {
                     onMouseDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation();
-                      closeTab(t.id);
+                      requestCloseTab(t.id);
                     }}
                   >
                     <Icon name="x" size={12} />
                   </button>
                 </div>
               ))}
+              <button className="tab-new" title="새 탭 (빠른 시작)  Ctrl+Shift+T" onClick={openHome}>
+                <Icon name="plus" size={14} />
+              </button>
             </div>
           )}
           <div className="stage">
-            {tabs.length === 0 && <EmptyState onNew={() => setSessionDlg({})} onImport={() => setImportOpen(true)} focusQuick={() => quickRef.current?.focus()} hasSessions={sessions.length > 0} />}
+            {(tabs.length === 0 || activeTab?.kind === "home") && (
+              <HomeView
+                key={activeTab?.id ?? "none"}
+                sessions={sessions}
+                recent={recent}
+                onConnect={connectSession}
+                onSftp={(s) => openSftp(sessionTarget(s), null)}
+                onEdit={(s) => setSessionDlg({ initial: s })}
+                onQuick={connectQuick}
+                onNew={() => setSessionDlg({})}
+                onImport={() => setImportOpen(true)}
+              />
+            )}
             {tabs.map((t) =>
-              t.kind === "term" ? (
+              t.kind === "home" ? null : t.kind === "term" ? (
                 <div key={t.id} className="tab-body" style={{ display: t.id === activeId ? "flex" : "none" }}>
                   <LayoutView
                     node={t.root}
                     activePane={t.activePane}
                     multi={t.root.kind === "split"}
+                    onClosePane={closePane}
                     onRatio={(id, r) => setTabs((ts) => ts.map((x) => (x.id === t.id && x.kind === "term" ? { ...x, root: setRatio(x.root, id, r) } : x)))}
                   />
                   {searchOpen && t.id === activeId && activePane && <SearchBar pane={activePane} onClose={() => { setSearchOpen(false); activePane.focus(); }} />}
@@ -721,18 +844,74 @@ export function App() {
 
 // ---------------------------------------------------------------- pieces
 
-function PaneHost({ paneId, active, multi }: { paneId: string; active: boolean; multi: boolean }) {
+function PaneHost({
+  paneId,
+  active,
+  multi,
+  onClose,
+}: {
+  paneId: string;
+  active: boolean;
+  multi: boolean;
+  onClose: (id: string) => void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (ref.current) getPane(paneId)?.attach(ref.current);
   }, [paneId]);
-  return <div ref={ref} className={"pane" + (multi && active ? " active" : "")} onMouseDown={() => getPane(paneId)?.focus()} />;
+  const p = getPane(paneId);
+  // Every split pane is a full session of its own: own header with status, reconnect and close.
+  return (
+    <div className={"pane-wrap" + (multi ? " multi" : "") + (multi && active ? " active" : "")} onMouseDown={() => p?.focus()}>
+      {multi && p && (
+        <div
+          className="pane-head"
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            p.focus();
+            p.openMenu(e.clientX, e.clientY);
+          }}
+          onDoubleClick={() => p.requestRename()}
+        >
+          <span className={"dot " + p.status} />
+          <span className="pane-title">{p.label}</span>
+          <span className="pane-state">
+            {p.status === "connected" ? "" : p.status === "connecting" ? "연결 중" : "Enter로 연결"}
+          </span>
+          <button
+            className="pane-btn"
+            title={p.status === "connected" ? "다시 연결 (Ctrl+Shift+R)" : "연결"}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={() => {
+              if (p.status === "connected") p.disconnect().then(() => p.connect());
+              else p.connect();
+              p.focus();
+            }}
+          >
+            <Icon name="refresh" size={12} />
+          </button>
+          <button className="pane-btn close" title="이 창 닫기 (Ctrl+Shift+W)" onMouseDown={(e) => e.stopPropagation()} onClick={() => onClose(paneId)}>
+            <Icon name="x" size={12} />
+          </button>
+        </div>
+      )}
+      <div ref={ref} className="pane" />
+    </div>
+  );
 }
 
-function LayoutView(props: { node: LayoutNode; activePane: string; multi: boolean; onRatio: (id: string, r: number) => void }) {
+function LayoutView(props: {
+  node: LayoutNode;
+  activePane: string;
+  multi: boolean;
+  onRatio: (id: string, r: number) => void;
+  onClosePane: (id: string) => void;
+}) {
   const { node } = props;
   const ref = useRef<HTMLDivElement>(null);
-  if (node.kind === "pane") return <PaneHost paneId={node.paneId} active={props.activePane === node.paneId} multi={props.multi} />;
+  if (node.kind === "pane")
+    return <PaneHost paneId={node.paneId} active={props.activePane === node.paneId} multi={props.multi} onClose={props.onClosePane} />;
   const row = node.dir === "row";
   const drag = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -802,23 +981,127 @@ function SearchBar({ pane, onClose }: { pane: PaneController; onClose: () => voi
   );
 }
 
-function EmptyState(props: { onNew: () => void; onImport: () => void; focusQuick: () => void; hasSessions: boolean }) {
+// Quick Start page shown in an empty window and in every new tab (+): search + session tiles, most recent first.
+function HomeView(props: {
+  sessions: SessionInfo[];
+  recent: Record<string, number>;
+  onConnect: (s: SessionInfo) => void;
+  onSftp: (s: SessionInfo) => void;
+  onEdit: (s: SessionInfo) => void;
+  onQuick: (text: string) => void;
+  onNew: () => void;
+  onImport: () => void;
+}) {
+  const [q, setQ] = useState("");
+  const [sel, setSel] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, []);
+  const needle = q.trim().toLowerCase();
+  const list = props.sessions
+    .filter((s) => !needle || [s.name, s.host, s.username, s.group].some((v) => v?.toLowerCase().includes(needle)))
+    .sort((a, b) => (props.recent[b.id] ?? 0) - (props.recent[a.id] ?? 0) || a.name.localeCompare(b.name, "ko"));
+  const cur = Math.min(sel, Math.max(0, list.length - 1));
+  // Enter: a matching saved session wins; "user@host" (or no match at all) is a direct connect
+  const go = () => {
+    if (list.length && !q.includes("@")) props.onConnect(list[cur]);
+    else if (q.trim()) props.onQuick(q.trim());
+  };
+  const menu = (e: React.MouseEvent, s: SessionInfo) => {
+    e.preventDefault();
+    showMenu(e.clientX, e.clientY, [
+      { label: "연결", onClick: () => props.onConnect(s) },
+      { label: "SFTP 열기", onClick: () => props.onSftp(s) },
+      "sep",
+      { label: "세션 편집", onClick: () => props.onEdit(s) },
+    ]);
+  };
   return (
-    <div className="empty">
-      <img src="/mascot.png" alt="" width={112} />
-      <h1>HackNyang <span>TAC</span></h1>
-      <p>{props.hasSessions ? "왼쪽 세션을 더블클릭하면 바로 접속합니다." : "서버를 등록하거나 주소를 입력해 바로 접속하세요."}</p>
-      <div className="empty-actions">
-        <button className="btn primary" onClick={props.onNew}>새 세션</button>
-        <button className="btn" onClick={props.focusQuick}>빠른 연결</button>
-        <button className="btn" onClick={props.onImport}>Xshell·OpenSSH 가져오기</button>
-      </div>
-      <div className="keys">
-        <span><kbd>Ctrl+Shift+D</kbd> 세션 복제</span>
-        <span><kbd>Ctrl+Shift+S</kbd> SFTP</span>
-        <span><kbd>Ctrl+Shift+E</kbd> / <kbd>O</kbd> 분할</span>
-        <span><kbd>Ctrl+Tab</kbd> 탭 이동</span>
-        <span><kbd>Ctrl+휠</kbd> 글자 크기</span>
+    <div className="home">
+      <div className="home-inner">
+        <div className="home-head">
+          <img src="/mascot.png" alt="" width={34} />
+          <h1>
+            Quick <span>Start</span>
+          </h1>
+        </div>
+        <div className="home-search">
+          <Icon name="search" size={15} />
+          <input
+            ref={inputRef}
+            value={q}
+            placeholder="세션 이름, 호스트, IP 검색  ·  user@host 입력 후 Enter로 바로 접속"
+            spellCheck={false}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setSel(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                go();
+              } else if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+                if (list.length) {
+                  e.preventDefault();
+                  setSel(Math.min(list.length - 1, cur + 1));
+                }
+              } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+                if (list.length) {
+                  e.preventDefault();
+                  setSel(Math.max(0, cur - 1));
+                }
+              } else if (e.key === "Escape") setQ("");
+            }}
+          />
+          <button className="icon-btn" title="새 세션 (Ctrl+Shift+N)" onClick={props.onNew}>
+            <Icon name="plus" />
+          </button>
+          <button className="icon-btn" title="세션 가져오기 (Xshell / OpenSSH)" onClick={props.onImport}>
+            <Icon name="import" />
+          </button>
+        </div>
+        {props.sessions.length === 0 ? (
+          <div className="home-empty">
+            <p>저장된 세션이 없습니다. 위에 user@host를 입력해 바로 접속하거나 세션을 등록하세요.</p>
+            <div className="empty-actions">
+              <button className="btn primary" onClick={props.onNew}>새 세션</button>
+              <button className="btn" onClick={props.onImport}>Xshell·OpenSSH 가져오기</button>
+            </div>
+          </div>
+        ) : list.length === 0 ? (
+          <div className="home-empty">
+            <p>"{q}"와 맞는 세션이 없습니다. Enter를 누르면 이 주소로 바로 접속합니다.</p>
+          </div>
+        ) : (
+          <div className="tiles">
+            {list.map((s, i) => (
+              <button
+                key={s.id}
+                className={"tile" + (i === cur ? " sel" : "")}
+                title={`${s.username ? s.username + "@" : ""}${s.host}:${s.port}${s.group ? "  ·  " + s.group : ""}\n더블클릭하면 접속합니다`}
+                onClick={() => setSel(i)}
+                onDoubleClick={() => props.onConnect(s)}
+                onContextMenu={(e) => menu(e, s)}
+                onKeyDown={(e) => e.key === "Enter" && props.onConnect(s)}
+              >
+                <span className="tile-ico">
+                  <Icon name="terminal" size={22} />
+                </span>
+                <span className="tile-name">{s.name}</span>
+                <span className="tile-host">{s.host}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="keys">
+          <span><kbd>Ctrl+Shift+T</kbd> 새 탭</span>
+          <span><kbd>Ctrl+Shift+E</kbd> / <kbd>O</kbd> 분할</span>
+          <span><kbd>Ctrl+Shift+W</kbd> 창 닫기</span>
+          <span><kbd>Ctrl+Shift+D</kbd> 세션 복제</span>
+          <span><kbd>Ctrl+Shift+S</kbd> SFTP</span>
+          <span><kbd>Ctrl+Tab</kbd> 탭 이동</span>
+        </div>
       </div>
     </div>
   );

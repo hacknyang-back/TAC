@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { api, errMsg, type ImportItem } from "./api";
+import { api, errMsg, tildify, untildify, type ImportItem } from "./api";
 import { Modal } from "./Dialogs";
 import { toast } from "./ui";
 
@@ -17,7 +17,7 @@ export function ImportDialog(props: { onClose: () => void; onDone: () => void })
   useEffect(() => {
     api.importDefaults().then((d) => {
       setDefaults(d);
-      setPath(d.xshell[0] ?? "");
+      setPath(tildify(d.xshell[0] ?? ""));
     });
   }, []);
 
@@ -25,20 +25,20 @@ export function ImportDialog(props: { onClose: () => void; onDone: () => void })
     setKind(k);
     setItems(null);
     setError("");
-    setPath(k === "xshell" ? (defaults.xshell[0] ?? "") : (defaults.sshConfig ?? ""));
+    setPath(tildify(k === "xshell" ? (defaults.xshell[0] ?? "") : (defaults.sshConfig ?? "")));
   };
 
   const browse = async () => {
     const r = await openDialog({ directory: kind === "xshell", multiple: false, title: kind === "xshell" ? "Xshell Sessions 폴더" : "OpenSSH config 파일" });
-    if (typeof r === "string") setPath(r);
+    if (typeof r === "string") setPath(tildify(r));
   };
 
   const scan = async () => {
     setError("");
     try {
-      const r = await api.importScan(kind, path.trim());
+      const r = await api.importScan(kind, untildify(path.trim()));
       setItems(r.items);
-      setWarnings(r.warnings);
+      setWarnings(r.warnings.map(tildify));
       setChecked(new Set(r.items.map((_, i) => i)));
     } catch (e) {
       setError(errMsg(e));
